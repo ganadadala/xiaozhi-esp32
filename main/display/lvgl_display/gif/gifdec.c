@@ -4,6 +4,14 @@
 #include <string.h>
 #include <stdbool.h>
 #include <esp_log.h>
+#include <esp_heap_caps.h>
+
+/* beomgo: 466x466 GIF 는 5*w*h ≈ 1.08MB 라 LVGL 풀(한 덩어리 최대 1MB)에 안 들어간다.
+   GIF 프레임 버퍼는 PSRAM 에서 직접 받는다. */
+static void *gif_buf_alloc(size_t n) {
+    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return p ? p : heap_caps_malloc(n, MALLOC_CAP_8BIT);
+}
 
 #define TAG "GIF"
 
@@ -107,13 +115,13 @@ static gd_GIF* gif_open(const void* path, bool is_file) {
         ESP_LOGW(TAG, "Image dimensions are too large");
         goto fail;
     } 
-    gif = lv_malloc(sizeof(gd_GIF) + 5 * width * height + LZW_CACHE_SIZE);
+    gif = gif_buf_alloc(sizeof(gd_GIF) + 5 * width * height + LZW_CACHE_SIZE);
 #else
     if(0 == (INT_MAX - sizeof(gd_GIF)) / width / height / 5){
         ESP_LOGW(TAG, "Image dimensions are too large");
         goto fail;
     } 
-    gif = lv_malloc(sizeof(gd_GIF) + 5 * width * height);
+    gif = gif_buf_alloc(sizeof(gd_GIF) + 5 * width * height);
 #endif
     if(!gif) goto fail;
     memset(gif, 0, sizeof(gd_GIF));
@@ -759,7 +767,7 @@ void
 gd_close_gif(gd_GIF * gif)
 {
     f_gif_close(gif);
-    lv_free(gif);
+    heap_caps_free(gif);
 }
 
 static void f_gif_read(gd_GIF * gif, void * buf, size_t len)

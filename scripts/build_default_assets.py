@@ -298,6 +298,17 @@ def process_emoji_collection(emoji_collection_dir, assets_dir):
                         "file": file
                     })
                     
+    # beomgo: aliases.json {"감정이름": "파일"} 로 여러 감정이 한 그림을 같이 쓴다
+    alias_path = os.path.join(emoji_collection_dir, "aliases.json")
+    if os.path.exists(alias_path):
+        with io.open(alias_path, "r", encoding="utf-8") as f:
+            aliases = json.load(f)
+        files = {e["file"] for e in emoji_list}
+        for name, file in aliases.items():
+            if file in files:
+                emoji_list.append({"name": name, "file": file})
+            else:
+                print(f"Warning: alias {name} -> {file} not found")
     
     return emoji_list
 
@@ -859,6 +870,12 @@ def get_emoji_collection_path(default_emoji_collection, noto_fonts_path, project
     - PNG emoji collections from noto-fonts (e.g., noto-color-emoji_32)
     - Otto GIF emoji collection (otto-gif)
     """
+    # beomgo: BEOMGO_FACES_DIR 가 있으면 그 폴더(범고 얼굴 GIF + aliases.json)를 쓴다
+    beomgo_faces = os.environ.get("BEOMGO_FACES_DIR")
+    if beomgo_faces and os.path.isdir(beomgo_faces):
+        print(f"  beomgo faces: {beomgo_faces}")
+        return beomgo_faces
+
     if not default_emoji_collection:
         return None
     
@@ -1009,6 +1026,10 @@ def main():
     # Read SR models from sdkconfig
     wakenet_model_names = read_wakenet_from_sdkconfig(args.sdkconfig)
     multinet_model_names = read_multinet_from_sdkconfig(args.sdkconfig)
+    # beomgo: BEOMGO_MN_MODELS=mn7_cn,fst 처럼 명령어 모델을 바꿔 끼운다 (설정 전체 재빌드 없이)
+    if os.environ.get("BEOMGO_MN_MODELS"):
+        multinet_model_names = [m.strip() for m in os.environ["BEOMGO_MN_MODELS"].split(",") if m.strip()]
+        print(f"  beomgo multinet override: {multinet_model_names}")
     
     # Apply wake word logic to decide which models to package
     wakenet_model_paths = []
@@ -1080,6 +1101,17 @@ def main():
                 }
             ]
         }
+        # beomgo: BEOMGO_WAKE_FILE = {"threshold": 0.1, "commands": ["bum go ya", ...]}
+        wake_file = os.environ.get("BEOMGO_WAKE_FILE")
+        if wake_file and os.path.exists(wake_file):
+            with io.open(wake_file, "r", encoding="utf-8") as f:
+                beomgo_wake = json.load(f)
+            if "threshold" in beomgo_wake:
+                multinet_model_info["threshold"] = beomgo_wake["threshold"]
+            multinet_model_info["commands"] = [
+                {"command": c, "text": custom_wake_word_config['display'], "action": "wake"}
+                for c in beomgo_wake["commands"]]
+            print(f"  beomgo wake words: {beomgo_wake['commands']} threshold={multinet_model_info['threshold']}")
         print(f"  custom wake word: {custom_wake_word_config['wake_word']} ({custom_wake_word_config['display']})")
         print(f"  wake word language: {language}")
         print(f"  wake word threshold: {custom_wake_word_config['threshold']}")
