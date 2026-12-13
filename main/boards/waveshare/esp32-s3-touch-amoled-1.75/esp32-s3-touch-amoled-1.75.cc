@@ -116,6 +116,21 @@ private:
         }
     }
 
+    // 알람 울리기 (2026-12-13 파비포: 진동 대신 맑은 딩동댕동, 30초쯤 울리고 저절로 꺼짐)
+    // 1) 대화 중이면 그 대화를 먼저 끝낸다  2) 딩동댕동 동댕딩동을 30초 동안 되풀이
+    //    (그 사이 "Hi ESP"·버튼·화면으로 범고를 깨우면 바로 멈춤)  3) 서버에 붙어 범고 목소리로 알람 문장
+    //    서버에 못 붙어도 소리는 이미 났다.
+    static constexpr int kChimeEveryMs = 5800;   // 한 소절 5.4초 + 쉼
+    static constexpr int kRingMs = 30 * 1000;
+    static inline std::string pending_;
+    static inline int elapsed_ms_ = 0;
+    static inline int chimes_ = 0;
+    static inline int tries_ = 0;
+    static inline esp_timer_handle_t chime_timer_ = nullptr;
+    static inline esp_timer_handle_t speak_timer_ = nullptr;
+
+    static bool Idle() { return Application::GetInstance().GetDeviceState() == kDeviceStateIdle; }
+
     static void Ring(const std::string& text) {
         ESP_LOGI("BeomgoAlarm", "ring: %s", text.c_str());
         auto& app = Application::GetInstance();
@@ -124,22 +139,59 @@ private:
             display->SetPowerSaveMode(false);
             display->SetEmotion("surprised");
         });
-        app.PlaySound(Lang::Sounds::OGG_VIBRATION);
-        // 소리가 나고 2초 뒤 서버에 붙어 범고 목소리로 말하게 한다. 서버에 못 붙어도 소리는 이미 났다.
-        static std::string pending;
-        pending = "[beomgo_alarm]" + text;
-        static esp_timer_handle_t later = nullptr;
-        if (later == nullptr) {
+        pending_ = "[beomgo_alarm]" + text;
+        elapsed_ms_ = 0;
+        chimes_ = 0;
+        tries_ = 0;
+        if (chime_timer_ == nullptr) {
             esp_timer_create_args_t args = {};
-            args.callback = [](void*) {
-                Application::GetInstance().PlaySound(Lang::Sounds::OGG_VIBRATION);
-                Application::GetInstance().WakeWordInvoke(pending);
-            };
-            args.name = "beomgo_ring";
-            esp_timer_create(&args, &later);
+            args.callback = [](void*) { ChimeTick(); };
+            args.name = "beomgo_chime";
+            esp_timer_create(&args, &chime_timer_);
+            esp_timer_create_args_t sargs = {};
+            sargs.callback = [](void*) { SpeakTick(); };
+            sargs.name = "beomgo_speak";
+            esp_timer_create(&sargs, &speak_timer_);
         }
-        esp_timer_stop(later);
-        esp_timer_start_once(later, 2 * 1000 * 1000);
+        esp_timer_stop(chime_timer_);
+        esp_timer_stop(speak_timer_);
+        if (!Idle()) app.WakeWordInvoke(pending_);  // 듣기 중이면 닫고, 말하는 중이면 멈춤 (대기면 안 부름)
+        esp_timer_start_once(chime_timer_, 300 * 1000);
+    }
+
+    static void ChimeTick() {
+        auto& app = Application::GetInstance();
+        if (chimes_ == 0 && !Idle()) {          // 하던 대화가 아직 안 끝남 → 조금 더 기다림 (최대 6초)
+            elapsed_ms_ += 1000;
+            if (elapsed_ms_ < 6000) {
+                app.WakeWordInvoke(pending_);
+                esp_timer_start_once(chime_timer_, 1000 * 1000);
+                return;
+            }
+        }
+        if (chimes_ > 0 && !Idle()) {           // 울리는 중에 사람이 범고를 깨움 → 그만 울리고 바로 말하기
+            ESP_LOGI("BeomgoAlarm", "stopped by user after %d chimes", chimes_);
+            esp_timer_start_once(speak_timer_, 500 * 1000);
+            return;
+        }
+        if (chimes_ > 0 && elapsed_ms_ >= kRingMs) {
+            esp_timer_start_once(speak_timer_, 300 * 1000);
+            return;
+        }
+        app.PlaySound(Lang::Sounds::OGG_BEOMGO_CHIME);
+        chimes_++;
+        elapsed_ms_ += kChimeEveryMs;
+        esp_timer_start_once(chime_timer_, kChimeEveryMs * 1000);
+    }
+
+    // 대기 상태면 서버에 붙어 말함. 대화 중이면 WakeWordInvoke 가 그 대화를 끝내기만 하므로 1.5초 뒤 다시
+    // (2026-12-13 실기기: 듣는 중에 울려서 말 없이 idle 로만 감)
+    static void SpeakTick() {
+        bool idle = Idle();
+        Application::GetInstance().WakeWordInvoke(pending_);
+        if (!idle && ++tries_ < 6) {
+            esp_timer_start_once(speak_timer_, 1500 * 1000);
+        }
     }
 };
 #endif
