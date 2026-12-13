@@ -22,6 +22,127 @@
 #include <esp_lcd_touch_cst9217.h>
 #include <esp_lvgl_port.h>
 #include <lvgl.h>
+#include <esp_timer.h>
+#include <cJSON.h>
+#include <ctime>
+#include <mutex>
+#include <vector>
+#include "assets/lang_config.h"
+
+#if CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C
+// beomgo: 기기 자체 알람 (2026-12-13)
+// 서버(NAS)가 알람을 맞추거나 범고가 서버에 붙을 때마다 "앞으로 울릴 시각 목록"을 통째로 보내 준다
+// (MCP 도구 self.beomgo.set_alarms, 사용자 전용이라 AI 에게는 안 보임).
+// 범고는 자기 시계로 기다렸다가 그 시각에 소리를 내고, 서버에 "[beomgo_alarm] 문장" 을 보내 범고 목소리로 말하게 한다.
+// 서버 연결이 끊겨 있어도 기기에서 소리는 난다. 시각은 서버가 OTA 로 맞춰 준 한국 시간(UTC+9 를 그대로 epoch 로 씀).
+class BeomgoAlarms {
+public:
+    static BeomgoAlarms& Get() { static BeomgoAlarms a; return a; }
+
+    void Start() {
+        Load();
+        esp_timer_create_args_t args = {};
+        args.callback = [](void*) { BeomgoAlarms::Get().Check(); };
+        args.name = "beomgo_alarm";
+        esp_timer_create(&args, &timer_);
+        esp_timer_start_periodic(timer_, 5 * 1000 * 1000);
+    }
+
+    // [{"at": 1797150600, "text": "아침 먹을 시간이에요"}, ...] → 저장한 개수, 틀리면 -1
+    int Replace(const std::string& json) {
+        cJSON* root = cJSON_Parse(json.c_str());
+        if (!cJSON_IsArray(root)) { cJSON_Delete(root); return -1; }
+        std::vector<Item> items;
+        cJSON* it = nullptr;
+        cJSON_ArrayForEach(it, root) {
+            cJSON* at = cJSON_GetObjectItem(it, "at");
+            cJSON* text = cJSON_GetObjectItem(it, "text");
+            if (cJSON_IsNumber(at) && cJSON_IsString(text) && items.size() < kMax) {
+                items.push_back({(int64_t)at->valuedouble, text->valuestring});
+            }
+        }
+        cJSON_Delete(root);
+        std::lock_guard<std::mutex> lock(mutex_);
+        items_ = std::move(items);
+        Save();
+        ESP_LOGI("BeomgoAlarm", "alarms replaced: %d", (int)items_.size());
+        return (int)items_.size();
+    }
+
+private:
+    struct Item { int64_t at; std::string text; };
+    static constexpr size_t kMax = 40;
+    static constexpr int64_t kLate = 15 * 60;   // 15분 넘게 지난 건 안 울린다 (꺼져 있다 켜진 경우)
+    std::mutex mutex_;
+    std::vector<Item> items_;
+    esp_timer_handle_t timer_ = nullptr;
+
+    void Load() {
+        Settings st("beomgo_alarm");
+        std::string json = st.GetString("list", "[]");
+        Replace(json);
+    }
+    void Save() {  // mutex_ 잡은 채로 부른다
+        cJSON* arr = cJSON_CreateArray();
+        for (auto& i : items_) {
+            cJSON* o = cJSON_CreateObject();
+            cJSON_AddNumberToObject(o, "at", (double)i.at);
+            cJSON_AddStringToObject(o, "text", i.text.c_str());
+            cJSON_AddItemToArray(arr, o);
+        }
+        char* out = cJSON_PrintUnformatted(arr);
+        Settings st("beomgo_alarm", true);
+        st.SetString("list", out ? out : "[]");
+        cJSON_free(out);
+        cJSON_Delete(arr);
+    }
+
+    void Check() {
+        int64_t now = (int64_t)time(nullptr);
+        if (now < 1700000000) return;  // 아직 시계가 안 맞음
+        std::vector<Item> due;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            std::vector<Item> keep;
+            for (auto& i : items_) (i.at <= now ? due : keep).push_back(i);
+            if (due.empty()) return;
+            items_ = std::move(keep);
+            Save();
+        }
+        for (auto& i : due) {
+            if (now - i.at > kLate) continue;
+            Ring(i.text);
+            break;  // 같은 때 여러 개면 하나만 (서버가 나머지도 말해 준다)
+        }
+    }
+
+    static void Ring(const std::string& text) {
+        ESP_LOGI("BeomgoAlarm", "ring: %s", text.c_str());
+        auto& app = Application::GetInstance();
+        app.Schedule([]() {
+            auto display = Board::GetInstance().GetDisplay();
+            display->SetPowerSaveMode(false);
+            display->SetEmotion("surprised");
+        });
+        app.PlaySound(Lang::Sounds::OGG_VIBRATION);
+        // 소리가 나고 2초 뒤 서버에 붙어 범고 목소리로 말하게 한다. 서버에 못 붙어도 소리는 이미 났다.
+        static std::string pending;
+        pending = "[beomgo_alarm]" + text;
+        static esp_timer_handle_t later = nullptr;
+        if (later == nullptr) {
+            esp_timer_create_args_t args = {};
+            args.callback = [](void*) {
+                Application::GetInstance().PlaySound(Lang::Sounds::OGG_VIBRATION);
+                Application::GetInstance().WakeWordInvoke(pending);
+            };
+            args.name = "beomgo_ring";
+            esp_timer_create(&args, &later);
+        }
+        esp_timer_stop(later);
+        esp_timer_start_once(later, 2 * 1000 * 1000);
+    }
+};
+#endif
 
 #define TAG "WaveshareEsp32s3TouchAMOLED1inch75"
 
@@ -157,7 +278,12 @@ private:
     PowerSaveTimer* power_save_timer_;
 
     void InitializePowerSaveTimer() {
+#if CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C
+        // beomgo: 배터리일 때 5분 뒤 전원이 꺼지면 알람을 못 울린다 → 자동 꺼짐 안 함 (화면만 어두워짐)
+        power_save_timer_ = new PowerSaveTimer(-1, 60, -1);
+#else
         power_save_timer_ = new PowerSaveTimer(-1, 60, 300);
+#endif
         power_save_timer_->OnEnterSleepMode([this]() {
             GetDisplay()->SetPowerSaveMode(true);
             GetBacklight()->SetBrightness(20); });
@@ -313,6 +439,17 @@ private:
                 EnterWifiConfigMode();
                 return true;
             });
+#if CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C
+        mcp_server.AddUserOnlyTool("self.beomgo.set_alarms",
+            "Replace the device's own alarm list. alarms = JSON array of {at: local epoch seconds, text}.",
+            PropertyList({Property("alarms", kPropertyTypeString)}),
+            [](const PropertyList& properties) -> ToolResult {
+                int n = BeomgoAlarms::Get().Replace(properties["alarms"].value<std::string>());
+                if (n < 0) return std::unexpected(std::string("alarms must be a JSON array"));
+                return n;
+            });
+        BeomgoAlarms::Get().Start();
+#endif
     }
 
 public:
