@@ -17,10 +17,12 @@ namespace {
 constexpr int kScreen = 466;
 constexpr int kCenter = kScreen / 2;
 
-// HANDOFF 7장: 숨은 버튼 (디자이너 대기 얼굴 기준, 실물 보고 조정)
-constexpr int kKeypadSpotX = 382, kKeypadSpotY = 130;  // 오른쪽 흰 무늬 → 키패드
-constexpr int kChipsSpotX = 85, kChipsSpotY = 130;     // 왼쪽 흰 무늬 → 빠른 입력
-constexpr int kSpotRadius = 45 + 10;                    // 지름 ~90 + 손가락 여유
+// HANDOFF 7장: 숨은 버튼. 스펙은 (382,130)/(85,130) 지름 ~90 이었으나 2026-12-13 실기기에서
+// 오른쪽 무늬를 눌러도 (440,156)·(406,187) 처럼 아래·오른쪽으로 찍혀 말하기로 잡힘.
+// 기기 얼굴 GIF 의 흰 무늬도 (395,140)·(70,140) 쯤에 더 크다 → 중심을 옮기고 반지름을 넓힘
+constexpr int kKeypadSpotX = 400, kKeypadSpotY = 145;  // 오른쪽 흰 무늬 → 키패드
+constexpr int kChipsSpotX = 66, kChipsSpotY = 145;     // 왼쪽 흰 무늬 → 빠른 입력
+constexpr int kSpotRadius = 65;
 
 // HANDOFF 8장: 키패드 레이아웃
 constexpr int kInputX = 96, kInputY = 58, kInputW = 274, kInputH = 58;
@@ -287,8 +289,8 @@ void BeomgoUi::OnHomeClicked(lv_point_t p) {
 void BeomgoUi::StartHint() {
     // 부팅할 때 한 번, 오른쪽 흰 무늬를 살짝 반짝여 키패드 자리를 알려 준다
     hint_ = MakePlain(lv_layer_top());
-    lv_obj_set_size(hint_, 90, 90);
-    lv_obj_set_pos(hint_, kKeypadSpotX - 45, kKeypadSpotY - 45);
+    lv_obj_set_size(hint_, 100, 100);
+    lv_obj_set_pos(hint_, kKeypadSpotX - 50, kKeypadSpotY - 50);
     lv_obj_set_style_radius(hint_, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_color(hint_, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(hint_, LV_OPA_TRANSP, 0);
