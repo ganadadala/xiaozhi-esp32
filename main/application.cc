@@ -591,7 +591,8 @@ void Application::InitializeProtocol() {
     });
 
     protocol_->OnIncomingAudio([this](std::unique_ptr<AudioStreamPacket> packet) {
-        if (GetDeviceState() == kDeviceStateSpeaking) {
+        // beomgo: 글자 질문의 대답은 소리 없이 화면 글자로만
+        if (GetDeviceState() == kDeviceStateSpeaking && !IsTextReplyMode()) {
             audio_service_.PushPacketToDecodeQueue(std::move(packet));
         }
     });
@@ -663,6 +664,7 @@ void Application::InitializeProtocol() {
             if (strcmp(state->valuestring, "start") == 0) {
                 Schedule([this]() {
                     aborted_ = false;
+                    text_waiting_ = false;
                     SetDeviceState(kDeviceStateSpeaking);
                 });
             } else if (strcmp(state->valuestring, "stop") == 0) {
@@ -674,6 +676,7 @@ void Application::InitializeProtocol() {
                             SetDeviceState(kDeviceStateListening);
                         }
                     }
+                    EndTextReplyMode();  // beomgo: 글자 대답 끝
                 });
             } else if (strcmp(state->valuestring, "sentence_start") == 0) {
                 auto text = cJSON_GetObjectItem(root, "text");
@@ -855,6 +858,72 @@ void Application::HandleToggleChatEvent() {
     } else if (state == kDeviceStateListening) {
         protocol_->CloseAudioChannel();
     }
+}
+
+// ── beomgo: 글자 질문 (키패드·빠른 입력) ─────────────────────────────────
+// 서버에는 호출어 알림과 같은 listen/detect 메시지에 글자를 실어 보낸다. 호출어가 아닌 글자는
+// 서버가 받아쓰기 결과처럼 대화로 넘긴다 (xiaozhi-esp32-server listenMessageHandler → startToChat).
+// 대답은 평소처럼 tts(start / sentence_start / stop) + 소리로 오는데, 소리는 버리고 글자만 말풍선에 보인다.
+static constexpr int64_t kTextReplyTimeoutUs = 90LL * 1000 * 1000;
+
+bool Application::IsTextReplyMode() const {
+    return text_reply_mode_ && (esp_timer_get_time() - text_reply_since_us_) < kTextReplyTimeoutUs;
+}
+
+void Application::EndTextReplyMode() {
+    text_reply_mode_ = false;
+    text_waiting_ = false;
+}
+
+void Application::SendTextQuery(const std::string& text) {
+    Schedule([this, text]() {
+        if (!protocol_ || text.empty()) {
+            return;
+        }
+        auto state = GetDeviceState();
+        if (state == kDeviceStateNotifying) {
+            StopNotification();
+        } else if (state == kDeviceStateSpeaking) {
+            AbortSpeaking(kAbortReasonNone);
+            SetDeviceState(kDeviceStateIdle);
+        } else if (state == kDeviceStateListening) {
+            protocol_->SendStopListening();
+            SetDeviceState(kDeviceStateIdle);
+        } else if (state != kDeviceStateIdle) {
+            ESP_LOGW(TAG, "Text query ignored in state %d", (int)state);
+            return;
+        }
+        text_reply_mode_ = true;
+        text_reply_since_us_ = esp_timer_get_time();
+        text_waiting_ = true;
+        // 대답이 끝나면 다시 듣지 않고 대기로
+        listening_mode_ = kListeningModeManualStop;
+        if (!SetDeviceState(kDeviceStateConnecting)) {
+            EndTextReplyMode();
+            return;
+        }
+        // 상태 화면이 먼저 바뀌게 한 번 미룬다 (OpenAudioChannel 은 1초쯤 막힐 수 있음)
+        Schedule([this, text]() { ContinueTextQuery(text); });
+    });
+}
+
+void Application::ContinueTextQuery(const std::string& text) {
+    if (GetDeviceState() != kDeviceStateConnecting) {
+        EndTextReplyMode();
+        return;
+    }
+    Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+    if (!protocol_->IsAudioChannelOpened()) {
+        if (!protocol_->OpenAudioChannel()) {
+            EndTextReplyMode();
+            SetDeviceState(kDeviceStateIdle);
+            return;
+        }
+    }
+    ESP_LOGI(TAG, "Text query: %s", text.c_str());
+    protocol_->SendTextQuery(text);
+    // 대답(tts start)이 오면 idle → speaking 으로 간다
+    SetDeviceState(kDeviceStateIdle);
 }
 
 void Application::ContinueOpenAudioChannel(ListeningMode mode) {
@@ -1051,8 +1120,8 @@ void Application::HandleStateChangedEvent() {
             if (last_error_message_.empty()) {
                 display->SetStatus(Lang::Strings::STANDBY);
                 display->ClearChatMessages();  // Clear messages first
-                display->SetEmotion(
-                    "neutral");  // Then set emotion (wechat mode checks child count)
+                // beomgo: 글자 질문을 보내고 대답을 기다리는 동안은 생각하는 얼굴
+                display->SetEmotion(text_waiting_ && IsTextReplyMode() ? "thinking" : "neutral");
             }
             audio_service_.EnableVoiceProcessing(false);
             audio_service_.EnableWakeWordDetection(true);
@@ -1063,6 +1132,7 @@ void Application::HandleStateChangedEvent() {
             display->SetChatMessage("system", "");
             break;
         case kDeviceStateListening:
+            EndTextReplyMode();  // beomgo: 목소리로 말하면 대답도 소리로
             display->SetStatus(Lang::Strings::LISTENING);
             display->SetEmotion("neutral");
 

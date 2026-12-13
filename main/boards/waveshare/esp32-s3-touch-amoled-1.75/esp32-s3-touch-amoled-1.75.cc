@@ -20,6 +20,10 @@
 #include "settings.h"
 
 #include <esp_lcd_touch_cst9217.h>
+#if CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C
+#include "beomgo_ui.h"
+#include "lvgl_theme.h"
+#endif
 #include <esp_lvgl_port.h>
 #include <lvgl.h>
 
@@ -123,8 +127,22 @@ public:
         // beomgo: 화면은 범고 얼굴만. 범고가 한 말 자막은 끈다 (2026-12-12 파비포)
         hide_subtitle_ = true;
         if (bottom_bar_ != nullptr) lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
+        // beomgo Phase 3: 숨은 버튼(키패드·빠른 입력·말하기) + 키패드 화면 (HANDOFF 7·8장)
+        auto lvgl_theme = static_cast<LvglTheme*>(current_theme_);
+        BeomgoUi::GetInstance().Setup(lvgl_theme->text_font()->font(), lvgl_theme->icon_font()->font());
 #endif
     }
+
+#if CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C
+    // beomgo: 키패드·빠른 입력으로 물은 것의 대답은 말풍선 글자로 (HANDOFF 9장)
+    virtual void SetChatMessage(const char* role, const char* content) override {
+        SpiLcdDisplay::SetChatMessage(role, content);
+        if (strcmp(role, "assistant") == 0 && Application::GetInstance().IsTextReplyMode()) {
+            DisplayLockGuard lock(this);
+            BeomgoUi::GetInstance().AppendReply(content);
+        }
+    }
+#endif
 };
 
 class CustomBacklight : public Backlight {
