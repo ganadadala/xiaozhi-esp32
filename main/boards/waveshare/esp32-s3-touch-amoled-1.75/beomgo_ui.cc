@@ -138,9 +138,11 @@ const lv_font_t* BeomgoUi::Font22() {
 
 // ───────────────────────── 홈 (숨은 버튼) ─────────────────────────
 
-void BeomgoUi::Setup(const lv_font_t* text_font, const lv_font_t* icon_font) {
-    theme_text_font_ = text_font;
-    icon_font_ = icon_font;
+void BeomgoUi::Setup(std::shared_ptr<LvglFont> text_font, std::shared_ptr<LvglFont> icon_font) {
+    theme_text_font_holder_ = text_font;
+    icon_font_holder_ = icon_font;
+    theme_text_font_ = text_font ? text_font->font() : nullptr;
+    icon_font_ = icon_font ? icon_font->font() : nullptr;
     CreateHome();
     StartHint();
 }

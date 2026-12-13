@@ -129,7 +129,7 @@ public:
         if (bottom_bar_ != nullptr) lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
         // beomgo Phase 3: 숨은 버튼(키패드·빠른 입력·말하기) + 키패드 화면 (HANDOFF 7·8장)
         auto lvgl_theme = static_cast<LvglTheme*>(current_theme_);
-        BeomgoUi::GetInstance().Setup(lvgl_theme->text_font()->font(), lvgl_theme->icon_font()->font());
+        BeomgoUi::GetInstance().Setup(lvgl_theme->text_font(), lvgl_theme->icon_font());
 #endif
     }
 

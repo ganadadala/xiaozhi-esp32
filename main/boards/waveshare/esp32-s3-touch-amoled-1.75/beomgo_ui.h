@@ -23,7 +23,9 @@ public:
     }
 
     // SetupUI 끝에서 한 번 (잠금 안)
-    void Setup(const lv_font_t* text_font, const lv_font_t* icon_font);
+    // 글꼴은 shared_ptr 로 붙잡아 둔다: 그림 칸이 올라오면 테마가 글꼴을 바꾸면서 옛 글꼴 객체를 지운다
+    // (2026-12-13 실기기: 날+ㅅ → '낤' 이 한글 글꼴에 없어 대체 글꼴로 가다가 지워진 글꼴을 불러 재부팅)
+    void Setup(std::shared_ptr<LvglFont> text_font, std::shared_ptr<LvglFont> icon_font);
 
     // 키패드·빠른 입력으로 보낸 질문의 대답 한 문장 (잠금 안). 여러 번 오면 이어 붙인다
     void AppendReply(const char* text);
@@ -58,6 +60,8 @@ private:
     bool reply_fresh_ = true;  // 다음 AppendReply 가 새 대답의 시작인지
 
     // 글꼴 (그림 칸의 beomgo_ko_*.bin, 없으면 테마 글꼴)
+    std::shared_ptr<LvglFont> theme_text_font_holder_;
+    std::shared_ptr<LvglFont> icon_font_holder_;
     const lv_font_t* theme_text_font_ = nullptr;
     const lv_font_t* icon_font_ = nullptr;
     std::unique_ptr<LvglFont> ko30_;
