@@ -935,6 +935,14 @@ def build_assets_integrated(wakenet_model_paths, multinet_model_paths, text_font
         text_font = process_text_font(text_font_path, assets_dir) if text_font_path else None
         emoji_collection = process_emoji_collection(emoji_collection_path, assets_dir) if emoji_collection_path else None
         extra_files = process_extra_files(extra_files_path, assets_dir) if extra_files_path else None
+        # beomgo: BEOMGO_FONT_DIR 의 키패드 한글 글꼴(beomgo_ko_*.bin)도 그림 칸에 넣는다
+        # (beomgo-pet 저장소 beomgo/firmware/make_keypad_font.py 로 만든다)
+        beomgo_font_dir = os.environ.get("BEOMGO_FONT_DIR")
+        if beomgo_font_dir and os.path.isdir(beomgo_font_dir):
+            print(f"  beomgo font: {beomgo_font_dir}")
+            extra_files = (extra_files or []) + process_extra_files(beomgo_font_dir, assets_dir)
+        elif beomgo_font_dir:
+            print(f"Warning: BEOMGO_FONT_DIR not found: {beomgo_font_dir}")
         
         # Generate index.json
         generate_index_json(assets_dir, srmodels, text_font, emoji_collection, extra_files,

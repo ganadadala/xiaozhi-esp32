@@ -128,6 +128,16 @@ public:
      */
     void ResetProtocol();
 
+    /**
+     * beomgo: 키패드·빠른 입력으로 쓴 문장을 서버에 보낸다 (thread-safe).
+     * 대답은 화면 글자로 보이고, 기기에서 소리는 내지 않는다 (HANDOFF 9장).
+     */
+    void SendTextQuery(const std::string& text);
+    // 지금 오는 대답이 글자 질문의 대답인지 (소리 버리고 말풍선에 보일지)
+    bool IsTextReplyMode() const;
+    // 키패드·칩 목록을 열 때: 듣는 중·말하는 중이면 끊고 대기로 (키패드 쓰는 동안 마이크로 듣지 않게)
+    void QuietForTyping();
+
 private:
     Application();
     ~Application();
@@ -159,6 +169,12 @@ private:
     bool pending_listening_start_ = false;  // Waiting for playback to drain before starting listening (auto mode)
     int clock_ticks_ = 0;
     TaskHandle_t activation_task_handle_ = nullptr;
+    // beomgo: 글자 질문
+    volatile bool text_reply_mode_ = false;
+    volatile int64_t text_reply_since_us_ = 0;
+    bool text_waiting_ = false;  // 보냈고 대답 시작(tts start)을 기다리는 중
+    void ContinueTextQuery(const std::string& text);
+    void EndTextReplyMode();
 
 
     // Event handlers

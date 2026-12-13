@@ -20,6 +20,10 @@
 #include "settings.h"
 
 #include <esp_lcd_touch_cst9217.h>
+#if CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C
+#include "beomgo_ui.h"
+#include "lvgl_theme.h"
+#endif
 #include <esp_lvgl_port.h>
 #include <lvgl.h>
 #include <esp_timer.h>
@@ -296,8 +300,50 @@ public:
         // beomgo: 화면은 범고 얼굴만. 범고가 한 말 자막은 끈다 (2026-12-12 파비포)
         hide_subtitle_ = true;
         if (bottom_bar_ != nullptr) lv_obj_add_flag(bottom_bar_, LV_OBJ_FLAG_HIDDEN);
+        // beomgo Phase 3: 숨은 버튼(키패드·빠른 입력·말하기) + 키패드 화면 (HANDOFF 7·8장)
+        auto lvgl_theme = static_cast<LvglTheme*>(current_theme_);
+        BeomgoUi::GetInstance().Setup(lvgl_theme->text_font(), lvgl_theme->icon_font());
+        BeomgoUi::GetInstance().OnFaceCovered([this](bool covered) { SetFaceCovered(covered); });
 #endif
     }
+
+#if CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C
+    // beomgo: 키패드가 얼굴을 가리는 동안 얼굴 GIF 를 멈추고 숨긴다 (LVGL 잠금 안에서 불림)
+    bool face_covered_ = false;
+    void SetFaceCovered(bool covered) {
+        if (covered == face_covered_) return;
+        face_covered_ = covered;
+        ESP_LOGI(TAG, "beomgo face %s", covered ? "covered (gif paused)" : "visible");
+        if (gif_controller_) {
+            if (covered) gif_controller_->Pause(); else gif_controller_->Resume();
+        }
+        if (emoji_box_ != nullptr) {
+            if (covered) lv_obj_add_flag(emoji_box_, LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_remove_flag(emoji_box_, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    // 표정이 바뀌면 GIF 가 새로 만들어져 다시 돈다 → 가려진 동안은 바로 멈춘다
+    virtual bool SetEmotion(const char* emotion) override {
+        bool shown = SpiLcdDisplay::SetEmotion(emotion);
+        DisplayLockGuard lock(this);
+        if (face_covered_ && gif_controller_) gif_controller_->Pause();
+        return shown;
+    }
+#endif
+
+#if CONFIG_BOARD_TYPE_WAVESHARE_ESP32_S3_TOUCH_AMOLED_1_75C
+    // beomgo: 키패드·빠른 입력으로 물은 것의 대답은 말풍선 글자로 (HANDOFF 9장)
+    virtual void SetChatMessage(const char* role, const char* content) override {
+        SpiLcdDisplay::SetChatMessage(role, content);
+        bool text_mode = Application::GetInstance().IsTextReplyMode();
+        if (strcmp(role, "assistant") == 0) ESP_LOGI(TAG, "assistant text (text mode %d)", (int)text_mode);
+        if (strcmp(role, "assistant") == 0 && text_mode) {
+            DisplayLockGuard lock(this);
+            BeomgoUi::GetInstance().AppendReply(content);
+        }
+    }
+#endif
 };
 
 class CustomBacklight : public Backlight {
