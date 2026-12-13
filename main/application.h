@@ -135,6 +135,8 @@ public:
     void SendTextQuery(const std::string& text);
     // 지금 오는 대답이 글자 질문의 대답인지 (소리 버리고 말풍선에 보일지)
     bool IsTextReplyMode() const;
+    // 키패드·칩 목록을 열 때: 듣는 중·말하는 중이면 끊고 대기로 (키패드 쓰는 동안 마이크로 듣지 않게)
+    void QuietForTyping();
 
 private:
     Application();

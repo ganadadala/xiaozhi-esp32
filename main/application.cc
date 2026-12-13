@@ -907,6 +907,21 @@ void Application::SendTextQuery(const std::string& text) {
     });
 }
 
+void Application::QuietForTyping() {
+    Schedule([this]() {
+        auto state = GetDeviceState();
+        if (state == kDeviceStateListening) {
+            if (protocol_) protocol_->SendStopListening();
+            SetDeviceState(kDeviceStateIdle);
+        } else if (state == kDeviceStateSpeaking) {
+            AbortSpeaking(kAbortReasonNone);
+            SetDeviceState(kDeviceStateIdle);
+        } else if (state == kDeviceStateNotifying) {
+            StopNotification();
+        }
+    });
+}
+
 void Application::ContinueTextQuery(const std::string& text) {
     if (GetDeviceState() != kDeviceStateConnecting) {
         EndTextReplyMode();

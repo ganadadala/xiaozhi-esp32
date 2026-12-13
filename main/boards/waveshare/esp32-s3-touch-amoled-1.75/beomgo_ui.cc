@@ -61,6 +61,102 @@ const char* const kChips[] = {
     "오늘 일정 알려줘", "내일 7시에 깨워줘", "거실 에어컨 꺼줘", "지금 날씨 어때?", "고마워 범고야",
 };
 
+// ── 글꼴에 없는 한글 완성형을 화면에서만 풀어 쓰기 ──
+// 키패드 글꼴은 완성형 2350자뿐이라 조합 중 '낤'(날+ㅅ) 같은 모양이 빈칸으로 보였다 (2026-12-13 실기기).
+// 없는 글자는 '날ㅅ' 처럼 받침을 떼어 보이고, 그래도 없으면 자모로 푼다. 서버로 보내는 글은 그대로.
+const char32_t kChoJamo[19] = {0x3131, 0x3132, 0x3134, 0x3137, 0x3138, 0x3139, 0x3141, 0x3142, 0x3143, 0x3145,
+                               0x3146, 0x3147, 0x3148, 0x3149, 0x314A, 0x314B, 0x314C, 0x314D, 0x314E};
+const char32_t kJongJamo[28] = {0,      0x3131, 0x3132, 0x3133, 0x3134, 0x3135, 0x3136, 0x3137, 0x3139, 0x313A,
+                                0x313B, 0x313C, 0x313D, 0x313E, 0x313F, 0x3140, 0x3141, 0x3142, 0x3144, 0x3145,
+                                0x3146, 0x3147, 0x3148, 0x314A, 0x314B, 0x314C, 0x314D, 0x314E};
+// 겹받침 → (앞 받침 번호, 뒤 자음 자모)
+int CompoundFirst(int jong, char32_t* second) {
+    switch (jong) {
+        case 3: *second = 0x3145; return 1;    // ㄳ = ㄱ+ㅅ
+        case 5: *second = 0x3148; return 4;    // ㄵ = ㄴ+ㅈ
+        case 6: *second = 0x314E; return 4;    // ㄶ = ㄴ+ㅎ
+        case 9: *second = 0x3131; return 8;    // ㄺ
+        case 10: *second = 0x3141; return 8;   // ㄻ
+        case 11: *second = 0x3142; return 8;   // ㄼ
+        case 12: *second = 0x3145; return 8;   // ㄽ
+        case 13: *second = 0x314C; return 8;   // ㄾ
+        case 14: *second = 0x314D; return 8;   // ㄿ
+        case 15: *second = 0x314E; return 8;   // ㅀ
+        case 18: *second = 0x3145; return 17;  // ㅄ = ㅂ+ㅅ
+        default: return -1;
+    }
+}
+
+bool HasGlyph(const lv_font_t* font, char32_t cp) {
+    if (font == nullptr || font->get_glyph_dsc == nullptr) return true;
+    lv_font_glyph_dsc_t dsc{};
+    return font->get_glyph_dsc(font, &dsc, cp, 0);  // 대체 글꼴은 안 본다
+}
+
+void AppendUtf8(std::string& out, char32_t cp) {
+    if (cp < 0x80) {
+        out += (char)cp;
+    } else if (cp < 0x800) {
+        out += (char)(0xC0 | (cp >> 6));
+        out += (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        out += (char)(0xE0 | (cp >> 12));
+        out += (char)(0x80 | ((cp >> 6) & 0x3F));
+        out += (char)(0x80 | (cp & 0x3F));
+    } else {
+        out += (char)(0xF0 | (cp >> 18));
+        out += (char)(0x80 | ((cp >> 12) & 0x3F));
+        out += (char)(0x80 | ((cp >> 6) & 0x3F));
+        out += (char)(0x80 | (cp & 0x3F));
+    }
+}
+
+void AppendHangulForFont(std::string& out, const lv_font_t* font, char32_t cp) {
+    if (cp < 0xAC00 || cp > 0xD7A3 || HasGlyph(font, cp)) {
+        AppendUtf8(out, cp);
+        return;
+    }
+    int idx = cp - 0xAC00;
+    int cho = idx / (21 * 28), jung = (idx / 28) % 21, jong = idx % 28;
+    char32_t base = 0xAC00 + (cho * 21 + jung) * 28;
+    if (jong != 0) {
+        char32_t second = 0;
+        int first = CompoundFirst(jong, &second);
+        if (first > 0 && HasGlyph(font, base + first)) {  // 낤 → 날ㅅ
+            AppendUtf8(out, base + first);
+            AppendUtf8(out, second);
+            return;
+        }
+        if (HasGlyph(font, base)) {  // 받침을 떼어 낸다
+            AppendUtf8(out, base);
+            AppendUtf8(out, kJongJamo[jong]);
+            return;
+        }
+    }
+    AppendUtf8(out, kChoJamo[cho]);  // 마지막: 자모로
+    AppendUtf8(out, 0x314F + jung);
+    if (jong != 0) AppendUtf8(out, kJongJamo[jong]);
+}
+
+std::string ForDisplay(const std::string& s, const lv_font_t* font) {
+    std::string out;
+    out.reserve(s.size() + 8);
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = s[i];
+        int len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 1;
+        if (i + len > s.size()) len = 1;
+        char32_t cp = len == 1 ? c : len == 2 ? (c & 0x1F) : len == 3 ? (c & 0x0F) : (c & 0x07);
+        for (int k = 1; k < len; k++) cp = (cp << 6) | (s[i + k] & 0x3F);
+        if (len == 3) {
+            AppendHangulForFont(out, font, cp);
+        } else {
+            out.append(s, i, len);
+        }
+        i += len;
+    }
+    return out;
+}
+
 size_t Utf8Length(const std::string& s) {
     size_t n = 0;
     for (unsigned char c : s) {
@@ -333,6 +429,8 @@ void BeomgoUi::OpenKeypad() {
 void BeomgoUi::UpdateFaceCovered() {
     bool covered = (keypad_ != nullptr && !lv_obj_has_flag(keypad_, LV_OBJ_FLAG_HIDDEN)) ||
                    (chips_ != nullptr && !lv_obj_has_flag(chips_, LV_OBJ_FLAG_HIDDEN));
+    // 키패드로 쓰는 동안은 마이크로 대화하지 않는다 (2026-12-13 실기기: 열어 둔 사이 혼잣말에 소리로 대답함)
+    if (covered) Application::GetInstance().QuietForTyping();
     if (on_face_covered_) on_face_covered_(covered);
 }
 
@@ -362,8 +460,9 @@ void BeomgoUi::OnKey(int index) {
 }
 
 void BeomgoUi::RefreshInput() {
-    lv_label_set_text(committed_label_, engine_.committed().c_str());
-    lv_label_set_text(composing_label_, engine_.composing().c_str());
+    const lv_font_t* f30 = Font30();
+    lv_label_set_text(committed_label_, ForDisplay(engine_.committed(), f30).c_str());
+    lv_label_set_text(composing_label_, ForDisplay(engine_.composing(), f30).c_str());
     // 커서 왼쪽에 조합 중 글자, 그 왼쪽에 확정된 글. 넘치는 앞부분은 상자 밖으로 잘린다
     lv_obj_update_layout(input_box_);
     lv_obj_align_to(composing_label_, cursor_, LV_ALIGN_OUT_LEFT_MID, -2, 0);
@@ -479,7 +578,7 @@ void BeomgoUi::AppendReply(const char* text) {
     }
     if (!reply_text_.empty()) reply_text_ += " ";
     reply_text_ += text;
-    lv_label_set_text(reply_label_, reply_text_.c_str());
+    lv_label_set_text(reply_label_, ForDisplay(reply_text_, Font22()).c_str());
     lv_obj_remove_flag(reply_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(reply_);
     lv_obj_scroll_to_y(reply_, 0, LV_ANIM_OFF);
