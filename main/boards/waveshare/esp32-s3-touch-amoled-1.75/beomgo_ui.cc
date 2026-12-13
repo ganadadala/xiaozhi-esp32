@@ -325,13 +325,22 @@ void BeomgoUi::OpenKeypad() {
     RefreshInput();
     lv_obj_remove_flag(keypad_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(keypad_);
+    if (reply_ != nullptr) lv_obj_move_foreground(reply_);  // 대답이 떠 있으면 그 위에
     lv_timer_resume(cursor_timer_);
+    UpdateFaceCovered();
+}
+
+void BeomgoUi::UpdateFaceCovered() {
+    bool covered = (keypad_ != nullptr && !lv_obj_has_flag(keypad_, LV_OBJ_FLAG_HIDDEN)) ||
+                   (chips_ != nullptr && !lv_obj_has_flag(chips_, LV_OBJ_FLAG_HIDDEN));
+    if (on_face_covered_) on_face_covered_(covered);
 }
 
 void BeomgoUi::CloseKeypad() {
     if (keypad_ == nullptr) return;
     lv_obj_add_flag(keypad_, LV_OBJ_FLAG_HIDDEN);
     lv_timer_pause(cursor_timer_);
+    UpdateFaceCovered();
 }
 
 void BeomgoUi::OnKey(int index) {
@@ -413,10 +422,13 @@ void BeomgoUi::OpenChips() {
     if (chips_ == nullptr) CreateChips();
     lv_obj_remove_flag(chips_, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_foreground(chips_);
+    if (reply_ != nullptr) lv_obj_move_foreground(reply_);
+    UpdateFaceCovered();
 }
 
 void BeomgoUi::CloseChips() {
     if (chips_ != nullptr) lv_obj_add_flag(chips_, LV_OBJ_FLAG_HIDDEN);
+    UpdateFaceCovered();
 }
 
 // ───────────────────────── 보내기 + 글자 대답 ─────────────────────────
@@ -459,6 +471,7 @@ void BeomgoUi::CreateReply() {
 
 void BeomgoUi::AppendReply(const char* text) {
     if (text == nullptr || text[0] == '\0') return;
+    ESP_LOGI(TAG, "reply bubble: %s", text);
     if (reply_ == nullptr) CreateReply();
     if (reply_fresh_) {
         reply_text_.clear();

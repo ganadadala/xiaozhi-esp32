@@ -8,6 +8,7 @@
 
 #include <lvgl.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -31,8 +32,13 @@ public:
     void AppendReply(const char* text);
     void HideReply();
 
+    // 키패드·칩 목록이 얼굴을 다 가릴 때 true. 얼굴 GIF 를 멈춰서 키 반응을 빠르게 (2026-12-13 실기기: 키가 매우 느림)
+    void OnFaceCovered(std::function<void(bool covered)> callback) { on_face_covered_ = std::move(callback); }
+
 private:
     BeomgoUi() = default;
+    std::function<void(bool)> on_face_covered_;
+    void UpdateFaceCovered();
 
     // 홈
     lv_obj_t* home_ = nullptr;
